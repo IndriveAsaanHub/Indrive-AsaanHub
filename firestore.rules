@@ -1,0 +1,83 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'salaarmirza27@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidTopDriver(data) {
+      return data.keys().hasAll(['name', 'city', 'vehicle', 'ridesCompleted', 'rating', 'level', 'rank']) &&
+        data.keys().hasOnly(['name', 'city', 'vehicle', 'ridesCompleted', 'rating', 'level', 'rank', 'avatarUrl', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 40 &&
+        data.vehicle in ['Bike', 'Rickshaw', 'Car'] &&
+        data.ridesCompleted is int && data.ridesCompleted >= 0 && data.ridesCompleted <= 100000 &&
+        (data.rating is float || data.rating is int) && data.rating >= 1 && data.rating <= 5 &&
+        data.level in ['Legend', 'Platinum', 'Gold', 'Silver', 'Bronze'] &&
+        data.rank is int && data.rank >= 1 && data.rank <= 100 &&
+        (!data.keys().hasAny(['avatarUrl']) || (data.avatarUrl is string && data.avatarUrl.size() <= 300)) &&
+        (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        data.role in ['super_admin', 'staff'] &&
+        data.createdAt is timestamp;
+    }
+
+    // Public non-PII leaderboard collection
+    match /top_drivers/{driverId} {
+      allow get: if isValidId(driverId);
+      allow list: if resource.data.rank is int && resource.data.rank >= 1 && resource.data.rank <= 100;
+      allow create: if isAdmin() && isValidId(driverId) && isValidTopDriver(incoming()) &&
+        (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+      allow update: if isAdmin() && isValidId(driverId) && isValidTopDriver(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'city', 'vehicle', 'ridesCompleted', 'rating', 'level', 'rank', 'avatarUrl', 'updatedAt']) &&
+        (!incoming().keys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+      allow delete: if isAdmin() && isValidId(driverId);
+    }
+
+    // Trusted admin records (strictly owner or super_admin read, super_admin write only)
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && (request.auth.uid == userId || isAdmin()) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser() && request.auth.token.email == 'salaarmirza27@gmail.com' &&
+        isValidId(userId) && isValidAdminUser(incoming()) && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser() && request.auth.token.email == 'salaarmirza27@gmail.com' &&
+        isValidId(userId) && isValidAdminUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'role']);
+      allow delete: if isVerifiedUser() && request.auth.token.email == 'salaarmirza27@gmail.com' && isValidId(userId);
+    }
+  }
+}
