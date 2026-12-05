@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import { DICTIONARY, Lang } from './i18n/dictionary';
 import { ActivityPopupSettings, OverviewResponse, PublicChallengeParticipant, TopDriverItem } from './types';
@@ -15,12 +15,17 @@ import { Footer } from './components/Footer';
 import { WhatsAppSupportBubble } from './components/WhatsAppSupportBubble';
 import { ToastProvider } from './components/ToastProvider';
 import { DEFAULT_POPUP_SETTINGS, LiveActivityPopup } from './components/LiveActivityPopup';
-import { AdminConsoleModal } from './components/AdminConsoleModal';
 import { useSeoMetadata } from './hooks/useSeoMetadata';
 import {
   STATIC_FALLBACK_PARTICIPANTS,
   STATIC_FALLBACK_TOP_DRIVERS,
 } from './data/staticFallback';
+
+const AdminConsoleModal = lazy(() =>
+  import('./components/AdminConsoleModal').then((m) => ({
+    default: m.AdminConsoleModal,
+  }))
+);
 
 export default function App() {
   const [lang, setLang] = useState<Lang>('ur');
@@ -190,11 +195,13 @@ export default function App() {
           />
 
           {adminOpen && (
-            <AdminConsoleModal
-              open={adminOpen}
-              onClose={() => setAdminOpen(false)}
-              onPublicDataChanged={refreshAllFromApi}
-            />
+            <Suspense fallback={null}>
+              <AdminConsoleModal
+                open={adminOpen}
+                onClose={() => setAdminOpen(false)}
+                onPublicDataChanged={refreshAllFromApi}
+              />
+            </Suspense>
           )}
         </div>
       </ToastProvider>

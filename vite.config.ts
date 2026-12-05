@@ -11,6 +11,24 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       {
+        name: 'root-static-fallback-handler',
+        transformIndexHtml: {
+          order: 'pre',
+          handler(html, ctx) {
+            if (ctx.server) {
+              return html.replace(
+                '</head>',
+                '    <script>window.__IAH_VITE_DEV__ = true;</script>\n  </head>'
+              );
+            }
+            return html.replace(
+              /<!-- IAH_STATIC_ROOT_FALLBACK_START -->[\s\S]*?<!-- IAH_STATIC_ROOT_FALLBACK_END -->/g,
+              ''
+            );
+          },
+        },
+      },
+      {
         name: 'copy-unbundled-src-assets-and-sync-docs',
         apply: 'build',
         closeBundle(error?: Error): void {
@@ -43,21 +61,6 @@ export default defineConfig(() => {
     },
     build: {
       sourcemap: false,
-      rollupOptions: {
-        output: {
-          manualChunks(id) {
-            if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/')) {
-              return 'vendor-react';
-            }
-            if (id.includes('node_modules/motion/') || id.includes('node_modules/framer-motion/')) {
-              return 'vendor-motion';
-            }
-            if (id.includes('node_modules/lucide-react/')) {
-              return 'vendor-icons';
-            }
-          },
-        },
-      },
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

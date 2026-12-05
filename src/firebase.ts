@@ -1,10 +1,11 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
   onAuthStateChanged,
   User,
+  type Auth,
 } from 'firebase/auth';
 import {
   getFirestore,
@@ -17,6 +18,7 @@ import {
   setDoc,
   deleteDoc,
   serverTimestamp,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -46,10 +48,23 @@ export interface FirestoreErrorInfo {
   };
 }
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const databaseId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
-export const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
-export const auth = getAuth(app);
+let app: FirebaseApp | null = null;
+let dbInstance: Firestore | null = null;
+let authInstance: Auth | null = null;
+
+try {
+  app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+  const databaseId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+  dbInstance = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+  authInstance = getAuth(app);
+} catch {
+  app = null;
+  dbInstance = null;
+  authInstance = null;
+}
+
+export const db = dbInstance as Firestore;
+export const auth = authInstance as Auth;
 
 export function handleFirestoreError(
   error: unknown,
@@ -77,8 +92,9 @@ export function handleFirestoreError(
 }
 
 export async function testFirestoreConnection(): Promise<boolean> {
+  if (!dbInstance) return false;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocFromServer(doc(dbInstance, 'test', 'connection'));
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
@@ -98,7 +114,11 @@ export function initGoogleAuth(
   onAuthSuccess?: (user: User, token: string | null) => void,
   onAuthFailure?: () => void
 ) {
-  return onAuthStateChanged(auth, (user: User | null) => {
+  if (!authInstance) {
+    if (onAuthFailure) onAuthFailure();
+    return () => {};
+  }
+  return onAuthStateChanged(authInstance, (user: User | null) => {
     if (user) {
       if (onAuthSuccess) onAuthSuccess(user, cachedAccessToken);
     } else if (!isSigningIn) {
@@ -151,36 +171,45 @@ export function subscribeToTopDrivers(
   onData: (drivers: FirestoreTopDriver[]) => void,
   onFallback: () => void
 ): () => void {
+  if (!dbInstance) {
+    onFallback();
+    return () => {};
+  }
   const colPath = 'top_drivers';
-  const q = query(collection(db, colPath), orderBy('rank', 'asc'));
+  try {
+    const q = query(collection(dbInstance, colPath), orderBy('rank', 'asc'));
 
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      if (snapshot.empty) {
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        if (snapshot.empty) {
+          onFallback();
+          return;
+        }
+        const list: FirestoreTopDriver[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            name: String(data.name || ''),
+            city: String(data.city || 'Lahore'),
+            vehicle: (data.vehicle as 'Bike' | 'Rickshaw' | 'Car') || 'Bike',
+            ridesCompleted: Number(data.ridesCompleted || 0),
+            rating: Number(data.rating || 5),
+            level: (data.level as FirestoreTopDriver['level']) || 'Gold',
+            rank: Number(data.rank || 1),
+            avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
+          };
+        });
+        onData(list);
+      },
+      () => {
         onFallback();
-        return;
       }
-      const list: FirestoreTopDriver[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          name: String(data.name || ''),
-          city: String(data.city || 'Lahore'),
-          vehicle: (data.vehicle as 'Bike' | 'Rickshaw' | 'Car') || 'Bike',
-          ridesCompleted: Number(data.ridesCompleted || 0),
-          rating: Number(data.rating || 5),
-          level: (data.level as FirestoreTopDriver['level']) || 'Gold',
-          rank: Number(data.rank || 1),
-          avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
-        };
-      });
-      onData(list);
-    },
-    () => {
-      onFallback();
-    }
-  );
+    );
+  } catch {
+    onFallback();
+    return () => {};
+  }
 }
 
 export async function syncDriverToFirestore(driver: FirestoreTopDriver): Promise<void> {
